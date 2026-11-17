@@ -27,6 +27,9 @@ let data = {
   welcomeChannels: {},
   leaveChannels: {},
   ticketCategories: {},
+  ticketPanels: {},
+  autoRoles: {},
+  commandAccess: {},
   ticketCount: 30,
   maxOpenTickets: 5,
   statsChannels: {},
@@ -60,11 +63,29 @@ function hasPermission(message, permission) {
   return message.member.permissions.has(permission);
 }
 
+function isBotOwner(message) {
+  return message.author.id === message.guild.ownerId;
+}
+
 function getMember(message, value) {
   if (!value) return null;
   const mentioned = message.mentions.members.first();
   if (mentioned) return mentioned;
   return message.guild.members.cache.get(value) || null;
+}
+
+function getRole(message, value) {
+  if (!value) return null;
+  const mentioned = message.mentions.roles.first();
+  if (mentioned) return mentioned;
+  const id = value.replace(/[<@&>]/g, "");
+  return message.guild.roles.cache.get(id) ||
+    message.guild.roles.cache.find(r => r.name.toLowerCase() === value.toLowerCase()) ||
+    null;
+}
+
+function makePanelKey(value) {
+  return value.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40);
 }
 
 function getMentionedMembers(message) {
@@ -164,6 +185,16 @@ client.once("ready", function () {
 
 client.on("guildMemberAdd", async function (member) {
   const guildId = member.guild.id;
+
+  const autoRoleIds = data.autoRoles[guildId] || [];
+  for (const roleId of autoRoleIds) {
+    const role = member.guild.roles.cache.get(roleId);
+    if (role && role.editable) {
+      await member.roles.add(role).catch(function () {
+        console.log("Could not assign autorole: " + role.name);
+      });
+    }
+  }
 
   if (!raidTracker.has(guildId)) {
     raidTracker.set(guildId, []);
@@ -345,6 +376,45 @@ client.on("messageCreate", async function (message) {
   if (!command) return;
   const cmd = command.toLowerCase();
 
+  // Every attempted command is deleted, including invalid and unauthorized commands.
+  await deleteCommand(message);
+
+  // Custom command access: commands without a setting keep their normal permissions.
+  const owner = isBotOwner(message);
+  const configuredRoles = data.commandAccess[guildId] && data.commandAccess[guildId][cmd];
+  if (!owner && Array.isArray(configuredRoles) && !message.member.roles.cache.some(role => configuredRoles.includes(role.id))) {
+    return message.reply("❌ You don't have permission to use this command.");
+  }
+
+  if (cmd === "cmdaccess") {
+    if (!owner) return message.reply("❌ Only the bot owner can change command access.");
+    const targetCommand = (args[0] || "").toLowerCase().replace(/^--/, "");
+    const action = (args[1] || "").toLowerCase();
+    if (!targetCommand || action === "list") {
+      const settings = data.commandAccess[guildId] || {};
+      const entries = Object.entries(settings);
+      return message.channel.send(entries.length
+        ? "🔐 **Command access**\n" + entries.map(([name, ids]) => "`--" + name + "`: " + (ids.length ? ids.map(id => "<@&" + id + ">").join(", ") : "owner only")).join("\n")
+        : "🔐 No custom command restrictions are configured.");
+    }
+    if (!data.commandAccess[guildId]) data.commandAccess[guildId] = {};
+    if (action === "default") {
+      delete data.commandAccess[guildId][targetCommand];
+      saveData();
+      return message.channel.send("✅ `--" + targetCommand + "` now uses its normal permissions.");
+    }
+    if (action === "off") {
+      data.commandAccess[guildId][targetCommand] = [];
+      saveData();
+      return message.channel.send("🔒 `--" + targetCommand + "` is now owner-only.");
+    }
+    const roles = Array.from(message.mentions.roles.values());
+    if (!roles.length) return message.reply("❌ Usage: `--cmdaccess command @role [@role2]`, `--cmdaccess command off`, or `--cmdaccess command default`.");
+    data.commandAccess[guildId][targetCommand] = roles.map(role => role.id);
+    saveData();
+    return message.channel.send("✅ `--" + targetCommand + "` can now be used by " + roles.map(role => role.toString()).join(", ") + " (plus the bot owner).");
+  }
+
   if (cmd === "setup") {
     await deleteCommand(message);
     return message.channel.send(
@@ -352,7 +422,13 @@ client.on("messageCreate", async function (message) {
         "**⚙️ Server Configuration**\n" +
         "`--setwelcome #channel` - Sets welcome messages\n" +
         "`--setleave #channel` - Sets leave messages\n" +
-        "`--ticketsetup #category` - Creates support panel\n" +
+        "`--ticketsetup #category` - Creates legacy support panel\n" +
+        "`--ticketpanel name #category [@roles]` - Creates a ticket panel in this channel\n" +
+        "`--ticketrole name add/remove @role` - Changes panel access roles\n" +
+        "`--autorole add/remove @role` - Manages automatic join roles\n" +
+        "`--autorole list` - Shows automatic join roles\n" +
+        "`--cmdaccess command @role/off/default` - Controls who can use a command (bot owner only)\n" +
+        "`--cmdaccess list` - Shows command access settings\n" +
         "`--setmaxticks [num]` - Sets max concurrent tickets\n" +
         "`--setstats #channel` - Sets live stats tracker\n" +
         "`--setcompleted [num]` - Manually update completed orders count\n\n" +
@@ -744,8 +820,7 @@ client.on("messageCreate", async function (message) {
     await deleteCommand(message);
     return message.channel.send("🔓 Channel unlocked.");
   }
-
-  if (cmd === "slowmode") {
+    if (cmd === "slowmode") {
     if (!hasPermission(message, PermissionsBitField.Flags.ManageChannels)) {
       return message.reply("❌ You need **Manage Channels**.");
     }
@@ -854,6 +929,112 @@ client.on("messageCreate", async function (message) {
     return message.channel.send({ content: text, allowedMentions: { parse: ["users", "roles", "everyone"] } });
   }
 
+  if (cmd === "autorole") {
+    if (!hasPermission(message, PermissionsBitField.Flags.ManageGuild)) {
+      return message.reply("❌ You need **Manage Server**.");
+    }
+    if (!data.autoRoles[guildId]) data.autoRoles[guildId] = [];
+    const action = (args[0] || "").toLowerCase();
+
+    if (action === "list") {
+      const roles = data.autoRoles[guildId]
+        .map(id => message.guild.roles.cache.get(id))
+        .filter(Boolean);
+      await deleteCommand(message);
+      return message.channel.send(
+        roles.length
+          ? "👤 **Automatic roles:** " + roles.map(role => role.toString()).join(", ")
+          : "👤 No automatic roles are configured."
+      );
+    }
+
+    const role = getRole(message, args[1]);
+    if (!role || !["add", "remove"].includes(action)) {
+      return message.reply("❌ Usage: `--autorole add @role`, `--autorole remove @role` or `--autorole list`");
+    }
+    if (action === "add") {
+      if (data.autoRoles[guildId].includes(role.id)) {
+        return message.reply("❌ That role is already an autorole.");
+      }
+      if (!role.editable) {
+        return message.reply("❌ I cannot assign that role. Move my bot role above it.");
+      }
+      data.autoRoles[guildId].push(role.id);
+    } else {
+      if (!data.autoRoles[guildId].includes(role.id)) {
+        return message.reply("❌ That role isn't configured as an autorole.");
+      }
+      data.autoRoles[guildId] = data.autoRoles[guildId].filter(id => id !== role.id);
+    }
+    saveData();
+    await deleteCommand(message);
+    return message.channel.send(
+      action === "add"
+        ? "✅ Added " + role.toString() + " as an autorole."
+        : "✅ Removed " + role.toString() + " from autoroles."
+    );
+  }
+
+  if (cmd === "ticketpanel") {
+    if (!hasPermission(message, PermissionsBitField.Flags.ManageGuild)) {
+      return message.reply("❌ You need **Manage Server**.");
+    }
+    const name = args[0];
+    const category = message.mentions.channels.first();
+    const key = name ? makePanelKey(name) : "";
+    if (!key || !category || category.type !== ChannelType.GuildCategory) {
+      return message.reply("❌ Usage: `--ticketpanel support #category @role1 @role2`");
+    }
+    const roles = Array.from(message.mentions.roles.values());
+    if (!data.ticketPanels[guildId]) data.ticketPanels[guildId] = {};
+    data.ticketPanels[guildId][key] = {
+      name: name,
+      categoryId: category.id,
+      channelId: message.channel.id,
+      roleIds: roles.map(role => role.id)
+    };
+    saveData();
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("create_ticket_" + key)
+        .setLabel("Create " + name.slice(0, 60) + " Ticket")
+        .setEmoji("🎫")
+        .setStyle(ButtonStyle.Primary)
+    );
+    await message.channel.send({
+      content: "🎫 **" + name + "**\n\nNeed help? Click the button below to create a private ticket.",
+      components: [row]
+    });
+    await deleteCommand(message);
+    return message.channel.send("✅ Ticket panel **" + name + "** created. " +
+      (roles.length ? "Access roles: " + roles.map(role => role.toString()).join(", ") : "No staff roles configured."));
+  }
+
+  if (cmd === "ticketrole") {
+    if (!hasPermission(message, PermissionsBitField.Flags.ManageGuild)) {
+      return message.reply("❌ You need **Manage Server**.");
+    }
+    const key = makePanelKey(args[0] || "");
+    const action = (args[1] || "").toLowerCase();
+    const role = getRole(message, args[2]);
+    const panel = data.ticketPanels[guildId] && data.ticketPanels[guildId][key];
+    if (!panel || !role || !["add", "remove"].includes(action)) {
+      return message.reply("❌ Usage: `--ticketrole panelname add @role` or `--ticketrole panelname remove @role`");
+    }
+    if (!panel.roleIds) panel.roleIds = [];
+    if (action === "add") {
+      if (panel.roleIds.includes(role.id)) return message.reply("❌ That role already has access.");
+      panel.roleIds.push(role.id);
+    } else {
+      if (!panel.roleIds.includes(role.id)) return message.reply("❌ That role doesn't have access.");
+      panel.roleIds = panel.roleIds.filter(id => id !== role.id);
+    }
+    saveData();
+    await deleteCommand(message);
+    return message.channel.send("✅ " + role.toString() + (action === "add" ? " can now access new " : " can no longer access new ") + panel.name + " tickets.");
+  }
+
   if (cmd === "ticketsetup") {
     if (!hasPermission(message, PermissionsBitField.Flags.ManageGuild)) {
       return message.reply("❌ You need **Manage Server**.");
@@ -863,11 +1044,18 @@ client.on("messageCreate", async function (message) {
       return message.reply("❌ Usage: `--ticketsetup #category`");
     }
     data.ticketCategories[guildId] = category.id;
+    if (!data.ticketPanels[guildId]) data.ticketPanels[guildId] = {};
+    data.ticketPanels[guildId].support = {
+      name: "Support",
+      categoryId: category.id,
+      channelId: message.channel.id,
+      roleIds: []
+    };
     saveData();
 
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setCustomId("create_ticket")
+        .setCustomId("create_ticket_support")
         .setLabel("Create Ticket")
         .setEmoji("🎫")
         .setStyle(ButtonStyle.Primary)
@@ -928,14 +1116,15 @@ client.on("messageCreate", async function (message) {
     }, duration);
   }
 });
-
 client.on("interactionCreate", async function (interaction) {
   if (!interaction.isButton()) return;
   const guild = interaction.guild;
   const guildId = guild.id;
 
-  if (interaction.customId === "create_ticket") {
-    const categoryId = data.ticketCategories[guildId];
+  if (interaction.customId === "create_ticket" || interaction.customId.startsWith("create_ticket_")) {
+    const panelKey = interaction.customId === "create_ticket" ? "support" : interaction.customId.substring("create_ticket_".length);
+    const panel = data.ticketPanels[guildId] && data.ticketPanels[guildId][panelKey];
+    const categoryId = panel ? panel.categoryId : data.ticketCategories[guildId];
     if (!categoryId) {
       return interaction.reply({ content: "❌ Ticket system isn't configured.", ephemeral: true });
     }
@@ -967,7 +1156,12 @@ client.on("interactionCreate", async function (interaction) {
       parent: categoryId,
       permissionOverwrites: [
         { id: guild.roles.everyone.id, deny: [PermissionsBitField.Flags.ViewChannel] },
-        { id: interaction.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] }
+        { id: interaction.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] },
+        { id: client.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] },
+        ...((panel && panel.roleIds) ? panel.roleIds.map(roleId => ({
+          id: roleId,
+          allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory]
+        })) : [])
       ]
     });
 
@@ -980,7 +1174,7 @@ client.on("interactionCreate", async function (interaction) {
     );
 
     await ticket.send({
-      content: "🎫 **PRLNGZZ DOG TICKET**\n\nWelcome " + interaction.user.toString() + "!\nExplain your issue here.\nClick **Close Ticket** when finished.",
+      content: "🎫 **PRLNGZZ DOG " + ((panel && panel.name) || "TICKET").toUpperCase() + "**\n\nWelcome " + interaction.user.toString() + "!\nExplain your issue here.\nClick **Close Ticket** when finished.",
       components: [row]
     });
 
