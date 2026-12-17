@@ -1322,6 +1322,71 @@ client.on("messageCreate", async (message) => {
   }
 });
 
+// PRLNGZZ_DOG_REACTION_AI
+// When a user reacts to one of the bot's messages, answer them in a natural sentence.
+const handledReactionReplies = new Set();
+client.on("messageReactionAdd", async (reaction, user) => {
+  if (user.bot || !client.user) return;
+
+  try {
+    if (reaction.partial) await reaction.fetch();
+    const repliedMessage = reaction.message.partial
+      ? await reaction.message.fetch()
+      : reaction.message;
+
+    if (!repliedMessage.guild || repliedMessage.author.id !== client.user.id) return;
+
+    const eventKey = repliedMessage.id + ":" + user.id + ":" + reaction.emoji.toString();
+    if (handledReactionReplies.has(eventKey)) return;
+    handledReactionReplies.add(eventKey);
+    if (handledReactionReplies.size > 500) {
+      handledReactionReplies.delete(handledReactionReplies.values().next().value);
+    }
+
+    if (!process.env.GROQ_API_KEY) return;
+    await repliedMessage.channel.sendTyping();
+
+    if (!GroqOpenAIClient) {
+      const openaiModule = await import("openai");
+      GroqOpenAIClient = openaiModule.default;
+    }
+    const groq = new GroqOpenAIClient({
+      apiKey: process.env.GROQ_API_KEY,
+      baseURL: "https://api.groq.com/openai/v1"
+    });
+
+    const recent = await repliedMessage.channel.messages.fetch({ limit: 7 });
+    const context = [...recent.values()]
+      .filter((m) => m.id !== repliedMessage.id)
+      .reverse()
+      .map((m) => ({
+        role: m.author.bot ? "assistant" : "user",
+        content: (m.content || "").slice(0, 1000)
+      }))
+      .filter((m) => m.content.trim())
+      .slice(-6);
+
+    const completion = await groq.chat.completions.create({
+      model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+      messages: [
+        {
+          role: "system",
+          content: "You are PRLNGZZ DOG. Keep your gritty, dryly funny, helpful personality. Respond naturally in one or two complete sentences to the user's reaction to your previous message. Do not just describe the emoji. Do not force slang, threaten anyone, glorify violence, or invent server facts."
+        },
+        ...context,
+        { role: "assistant", content: (repliedMessage.content || "Your previous message had no text.").slice(0, 1500) },
+        { role: "user", content: user.username + " reacted to your message with " + reaction.emoji.toString() + ". Say something natural back to them in one or two complete sentences." }
+      ],
+      max_tokens: 180
+    });
+
+    const answer = (completion.choices?.[0]?.message?.content || "").trim();
+    if (answer) await repliedMessage.reply(answer.slice(0, 1900));
+  } catch (error) {
+    console.error("PRLNGZZ DOG reaction AI error:", error);
+  }
+});
+
 if (!process.env.DISCORD_TOKEN) {
   console.error("❌ DISCORD_TOKEN is missing.");
   process.exit(1);
