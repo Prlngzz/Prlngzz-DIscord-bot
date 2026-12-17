@@ -1224,6 +1224,23 @@ client.on("interactionCreate", async function (interaction) {
   }
 });
 
+// PRLNGZZ_DOG_REPLY_REACTIONS
+// React when someone replies directly to a message sent by PRLNGZZ DOG.
+client.on("messageCreate", async (message) => {
+  if (message.author.bot || !message.guild || !message.reference || !client.user) return;
+
+  try {
+    const repliedTo = await message.channel.messages.fetch(message.reference.messageId);
+    if (repliedTo.author.id !== client.user.id) return;
+
+    const reactions = ["💀", "😭", "🤝", "🐶"];
+    const reaction = reactions[Math.floor(Math.random() * reactions.length)];
+    await message.react(reaction);
+  } catch (error) {
+    console.error("PRLNGZZ DOG reply reaction error:", error);
+  }
+});
+
 // PRLNGZZ_DOG_AI_HANDLER
 // Replies only when a user mentions the bot. Uses Groq's OpenAI-compatible Chat Completions API.
 let GroqOpenAIClient;
