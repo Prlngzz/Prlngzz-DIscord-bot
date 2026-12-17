@@ -1224,6 +1224,71 @@ client.on("interactionCreate", async function (interaction) {
   }
 });
 
+// PRLNGZZ_DOG_AI_HANDLER
+// Replies only when a user mentions the bot. Uses the OpenAI Responses API.
+let OpenAIClient;
+client.on("messageCreate", async (message) => {
+  try {
+    if (message.author.bot || !client.user) return;
+    if (!message.guild || !message.mentions.users.has(client.user.id)) return;
+
+    const prompt = message.content
+      .replace(new RegExp("<@!?"+client.user.id+">", "g"), "")
+      .trim();
+    if (!prompt) return;
+
+    if (!process.env.OPENAI_API_KEY) {
+      await message.reply("AI replies aren't configured yet.");
+      return;
+    }
+
+    await message.channel.sendTyping();
+
+    if (!OpenAIClient) {
+      const openaiModule = await import("openai");
+      OpenAIClient = openaiModule.default;
+    }
+    const openai = new OpenAIClient({ apiKey: process.env.OPENAI_API_KEY });
+
+    const recent = await message.channel.messages.fetch({ limit: 7 });
+    const context = [...recent.values()]
+      .filter((m) => m.id !== message.id)
+      .reverse()
+      .map((m) => ({
+        role: m.author.bot ? "assistant" : "user",
+        content: (m.content || "").slice(0, 1000)
+      }))
+      .filter((m) => m.content.trim())
+      .slice(-6);
+
+    const response = await openai.responses.create({
+      model: process.env.OPENAI_MODEL || "gpt-5.5",
+      instructions: [
+        "You are PRLNGZZ DOG, a fictional Discord server bot.",
+        "Your personality is gritty, cold, confident, streetwise, blunt, and dryly funny.",
+        "Keep replies natural and usually short. Use slang sparingly and never force it.",
+        "Do not imitate or claim to be any real artist or person. Do not reproduce song lyrics.",
+        "Do not invent facts about server members, their lives, or server events.",
+        "Be helpful when asked for help, and do not encourage violence or wrongdoing."
+      ].join(" "),
+      input: [
+        ...context,
+        { role: "user", content: prompt }
+      ]
+    });
+
+    const answer = (response.output_text || "").trim();
+    if (answer) {
+      await message.reply(answer.slice(0, 1900));
+    } else {
+      await message.reply("Ain't got a clean answer for that right now.");
+    }
+  } catch (error) {
+    console.error("PRLNGZZ DOG AI error:", error);
+    await message.reply("AI's having a moment. Try again in a bit.").catch(() => {});
+  }
+});
+
 if (!process.env.DISCORD_TOKEN) {
   console.error("❌ DISCORD_TOKEN is missing.");
   process.exit(1);
