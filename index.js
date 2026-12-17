@@ -1227,11 +1227,18 @@ client.on("interactionCreate", async function (interaction) {
 // PRLNGZZ_DOG_AI_HANDLER
 // Replies only when a user mentions the bot. Uses Groq's OpenAI-compatible Chat Completions API.
 let GroqOpenAIClient;
+const handledAIMessages = new Set();
 client.on("messageCreate", async (message) => {
-  try {
-    if (message.author.bot || !client.user) return;
-    if (!message.guild || !message.mentions.users.has(client.user.id)) return;
+  if (handledAIMessages.has(message.id)) return;
+  if (message.author.bot || !client.user) return;
+  if (!message.guild || !message.mentions.users.has(client.user.id)) return;
+  handledAIMessages.add(message.id);
+  if (handledAIMessages.size > 500) {
+    const oldest = handledAIMessages.values().next().value;
+    handledAIMessages.delete(oldest);
+  }
 
+  try {
     const prompt = message.content
       .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
       .trim();
@@ -1293,8 +1300,8 @@ client.on("messageCreate", async (message) => {
       await message.reply("Ain't got a clean answer for that right now.");
     }
   } catch (error) {
+    // Log provider failures without sending a second, confusing reply.
     console.error("PRLNGZZ DOG AI error:", error);
-    await message.reply("AI's having a moment. Try again in a bit.").catch(() => {});
   }
 });
 
