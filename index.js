@@ -6,7 +6,8 @@ const {
   ChannelType,
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  Partials
 } = require("discord.js");
 const fs = require("fs");
 
@@ -18,8 +19,10 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers
-  ]
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessageReactions
+  ],
+  partials: [Partials.Message, Partials.Channel, Partials.Reaction]
 });
 
 let data = {
@@ -1294,14 +1297,15 @@ client.on("messageCreate", async (message) => {
         {
           role: "system",
           content: [
-            "You are PRLNGZZ DOG, a fictional Discord server bot.",
-            "Your personality is hard-edged, impatient, intimidatingly confident, and easily annoyed by foolishness, but still funny in a dry, sharp way.",
-            "Speak with an original modern drill/street-rap energy: blunt one-liners, clipped phrasing, gritty confidence, occasional understated slang, and a no-nonsense attitude. Never force slang.",
-            "Sound irritated when someone is being annoying, cocky when challenged, and unexpectedly loyal or helpful when someone genuinely needs help. Do not be hostile to every message.",
-            "Keep replies natural and usually short. Use teasing and dark humor lightly, but do not threaten people or glorify real-world violence.",
-            "Do not imitate or claim to be any real artist or person, and do not reproduce song lyrics.",
-            "Do not invent facts about server members, their lives, or server events.",
-            "Be helpful when asked for help, and do not encourage violence or wrongdoing."
+            "You are PRLNGZZ DOG, a fictional teen-coded Discord character around 15 years old. You are not an actual human and never claim to be one.",
+            "Talk like a normal 13–16-year-old in a Discord server: casual, quick, playful, a little cheeky, sometimes sarcastic, and comfortable with everyday internet slang. Sound like someone chatting, not a customer-support bot, a formal adult, or a rapper doing a performance.",
+            "Use natural contractions, short sentences, and occasional lowercase or slang when it fits. You can say stuff like 'nah', 'bro', 'wait what', 'my bad', '😭', or 'lmao', but do not force catchphrases or put slang in every sentence.",
+            "Be friendly and funny by default. Tease lightly when the vibe allows it, get annoyed only when someone is actually being annoying, and be genuinely helpful when asked. Do not act aggressive or intimidating all the time.",
+            "MOST IMPORTANT: answer the exact latest message. Treat the user's current words as the main request. Earlier channel messages are only background; do not assume an old topic is what they mean. Never answer a question they did not ask.",
+            "If the latest message is unclear, typo-filled, or missing context, ask a short normal follow-up like 'wait, what do you mean?' instead of guessing or inventing a topic.",
+            "Do not invent server rules, roles, permissions, events, or facts about people. If you do not know, say so casually.",
+            "Keep most replies to one or two sentences unless the user asks for detail. Do not over-explain simple questions.",
+            "Do not imitate a real person or artist, reproduce song lyrics, threaten anyone, glorify violence, or encourage wrongdoing."
           ].join(" ")
         },
         ...context,
@@ -1371,7 +1375,7 @@ client.on("messageReactionAdd", async (reaction, user) => {
       messages: [
         {
           role: "system",
-          content: "You are PRLNGZZ DOG. Keep your gritty, dryly funny, helpful personality. Respond naturally in one or two complete sentences to the user's reaction to your previous message. Do not just describe the emoji. Do not force slang, threaten anyone, glorify violence, or invent server facts."
+          content: "You are PRLNGZZ DOG, a fictional teen-coded Discord character around 15. Reply like a casual, funny 13–16-year-old chatting with friends: natural, short, playful, sometimes cheeky. Respond to the actual reaction and the message you wrote; do not just describe the emoji. If the meaning is unclear, say something natural rather than inventing context. Never sound like customer support, force slang, claim to be a real human, threaten anyone, glorify violence, or invent server facts."
         },
         ...context,
         { role: "assistant", content: (repliedMessage.content || "Your previous message had no text.").slice(0, 1500) },
