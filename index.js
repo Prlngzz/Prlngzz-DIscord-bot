@@ -1225,30 +1225,33 @@ client.on("interactionCreate", async function (interaction) {
 });
 
 // PRLNGZZ_DOG_AI_HANDLER
-// Replies only when a user mentions the bot. Uses the OpenAI Responses API.
-let OpenAIClient;
+// Replies only when a user mentions the bot. Uses Groq's OpenAI-compatible Chat Completions API.
+let GroqOpenAIClient;
 client.on("messageCreate", async (message) => {
   try {
     if (message.author.bot || !client.user) return;
     if (!message.guild || !message.mentions.users.has(client.user.id)) return;
 
     const prompt = message.content
-      .replace(new RegExp("<@!?"+client.user.id+">", "g"), "")
+      .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
       .trim();
     if (!prompt) return;
 
-    if (!process.env.OPENAI_API_KEY) {
+    if (!process.env.GROQ_API_KEY) {
       await message.reply("AI replies aren't configured yet.");
       return;
     }
 
     await message.channel.sendTyping();
 
-    if (!OpenAIClient) {
+    if (!GroqOpenAIClient) {
       const openaiModule = await import("openai");
-      OpenAIClient = openaiModule.default;
+      GroqOpenAIClient = openaiModule.default;
     }
-    const openai = new OpenAIClient({ apiKey: process.env.OPENAI_API_KEY });
+    const groq = new GroqOpenAIClient({
+      apiKey: process.env.GROQ_API_KEY,
+      baseURL: "https://api.groq.com/openai/v1"
+    });
 
     const recent = await message.channel.messages.fetch({ limit: 7 });
     const context = [...recent.values()]
@@ -1261,23 +1264,27 @@ client.on("messageCreate", async (message) => {
       .filter((m) => m.content.trim())
       .slice(-6);
 
-    const response = await openai.responses.create({
-      model: process.env.OPENAI_MODEL || "gpt-5.5",
-      instructions: [
-        "You are PRLNGZZ DOG, a fictional Discord server bot.",
-        "Your personality is gritty, cold, confident, streetwise, blunt, and dryly funny.",
-        "Keep replies natural and usually short. Use slang sparingly and never force it.",
-        "Do not imitate or claim to be any real artist or person. Do not reproduce song lyrics.",
-        "Do not invent facts about server members, their lives, or server events.",
-        "Be helpful when asked for help, and do not encourage violence or wrongdoing."
-      ].join(" "),
-      input: [
+    const completion = await groq.chat.completions.create({
+      model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+      messages: [
+        {
+          role: "system",
+          content: [
+            "You are PRLNGZZ DOG, a fictional Discord server bot.",
+            "Your personality is gritty, cold, confident, streetwise, blunt, and dryly funny.",
+            "Keep replies natural and usually short. Use slang sparingly and never force it.",
+            "Do not imitate or claim to be any real artist or person. Do not reproduce song lyrics.",
+            "Do not invent facts about server members, their lives, or server events.",
+            "Be helpful when asked for help, and do not encourage violence or wrongdoing."
+          ].join(" ")
+        },
         ...context,
         { role: "user", content: prompt }
-      ]
+      ],
+      max_tokens: 500
     });
 
-    const answer = (response.output_text || "").trim();
+    const answer = (completion.choices?.[0]?.message?.content || "").trim();
     if (answer) {
       await message.reply(answer.slice(0, 1900));
     } else {
